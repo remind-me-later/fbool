@@ -3,6 +3,7 @@ use std::sync::Arc;
 #[cfg(feature = "clique")]
 use crate::clique_solver::find_clique;
 use futures::{stream, StreamExt};
+use itertools::Itertools;
 use kdam::{tqdm, BarExt};
 use primality::IsPrime;
 use tokio::sync::Mutex;
@@ -168,6 +169,189 @@ impl FValue<bool> {
             .map(|idx| (fun >> idx) & 1 == 1)
             .collect();
 
+        FValue::new(repr)
+    }
+
+    pub fn to_usize(&self) -> usize {
+        let mut res = 0;
+        for (i, &bit) in self.repr().iter().enumerate() {
+            if bit {
+                res |= 1 << i;
+            }
+        }
+        res
+    }
+
+    pub fn hwb(n_vars: usize) -> Self {
+        let repr = (0..(1 << n_vars))
+            .map(|x: usize| {
+                let w = x.count_ones() as usize;
+                if w == 0 {
+                    false
+                } else {
+                    (x >> (w - 1)) & 1 == 1
+                }
+            })
+            .collect();
+
+        FValue::new(repr)
+    }
+
+    pub fn threshold(n_vars: usize, k: usize) -> Self {
+        let repr = (0..(1 << n_vars))
+            .map(|x: usize| x.count_ones() as usize >= k)
+            .collect();
+        FValue::new(repr)
+    }
+
+    pub fn mod_k(n_vars: usize, k: usize, r: usize) -> Self {
+        let repr = (0..(1 << n_vars))
+            .map(|x: usize| (x.count_ones() as usize % k) == r)
+            .collect();
+        FValue::new(repr)
+    }
+
+    pub fn mux(n_vars: usize) -> Self {
+        let mut n_sel = 0;
+        while n_sel + (1 << n_sel) <= n_vars {
+            n_sel += 1;
+        }
+        n_sel -= 1;
+        let n_data = 1 << n_sel;
+        let total_used = n_sel + n_data;
+
+        let repr = (0..(1 << n_vars))
+            .map(|x: usize| {
+                let x_used = x & ((1 << total_used) - 1);
+                let sel = x_used & ((1 << n_sel) - 1);
+                let data = x_used >> n_sel;
+                (data >> sel) & 1 == 1
+            })
+            .collect();
+        FValue::new(repr)
+    }
+
+    pub fn bent(n: usize) -> Self {
+        let repr = (0..(1 << n))
+            .map(|i| {
+                let mut sum = 0;
+                for j in (0..n).step_by(2) {
+                    sum += ((i >> j) & 1) * ((i >> (j + 1)) & 1);
+                }
+                (sum % 2) == 1
+            })
+            .collect();
+        FValue::new(repr)
+    }
+
+    pub fn sat3(n: usize, m: usize, seed: u64) -> Self {
+        use rand::{rngs::StdRng, Rng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut clauses = Vec::with_capacity(m);
+        for _ in 0..m {
+            let mut vars = Vec::new();
+            while vars.len() < 3 {
+                let v = rng.gen_range(0..n);
+                if !vars.contains(&v) {
+                    vars.push(v);
+                }
+            }
+            let signs: Vec<bool> = (0..3).map(|_| rng.gen()).collect();
+            clauses.push((vars, signs));
+        }
+
+        let repr = (0..(1 << n))
+            .map(|i| {
+                clauses.iter().all(|(vars, signs)| {
+                    vars.iter()
+                        .zip(signs.iter())
+                        .any(|(&v, &s)| ((i >> v) & 1 == 1) == s)
+                })
+            })
+            .collect();
+        FValue::new(repr)
+    }
+
+    pub fn subset_sum(n: usize, seed: u64) -> Self {
+        use rand::{rngs::StdRng, Rng, SeedableRng};
+        let mut rng = StdRng::seed_from_u64(seed);
+        let weights: Vec<usize> = (0..n).map(|_| rng.gen_range(1..100)).collect();
+        let target = weights.iter().sum::<usize>() / 2;
+
+        let repr = (0..(1 << n))
+            .map(|i| {
+                let mut sum = 0;
+                for (j, &w) in weights.iter().enumerate() {
+                    if (i >> j) & 1 == 1 {
+                        sum += w;
+                    }
+                }
+                sum == target
+            })
+            .collect();
+        FValue::new(repr)
+    }
+
+    pub fn indep_set_c10(k: usize) -> Self {
+        let n = 10;
+        let repr = (0..(1 << n))
+            .map(|i| {
+                let nodes: Vec<usize> = (0..n).filter(|&j| (i >> j) & 1 == 1).collect();
+                if nodes.len() != k {
+                    return false;
+                }
+                for &u in &nodes {
+                    let next = (u + 1) % n;
+                    let prev = if u == 0 { n - 1 } else { u - 1 };
+                    if nodes.contains(&next) || nodes.contains(&prev) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        FValue::new(repr)
+    }
+
+    #[cfg(feature = "clique")]
+    pub fn clique_nodes(n_nodes: usize, k: usize) -> Self {
+        use rayon::prelude::*;
+        let n_edges = n_nodes * (n_nodes - 1) / 2;
+        let mut edge_list = Vec::new();
+        for u in 0..n_nodes {
+            for v in u + 1..n_nodes {
+                edge_list.push((u, v));
+            }
+        }
+
+        let clique_masks: Vec<usize> = (0..n_nodes)
+            .combinations(k)
+            .map(|combo| {
+                let mut mask = 0;
+                for pair in combo.iter().combinations(2) {
+                    let u = *pair[0];
+                    let v = *pair[1];
+                    let edge_idx = edge_list
+                        .iter()
+                        .position(|&e| e == (u, v) || e == (v, u))
+                        .unwrap();
+                    mask |= 1 << edge_idx;
+                }
+                mask
+            })
+            .collect();
+
+        let repr = (0..(1 << n_edges))
+            .into_par_iter()
+            .map(|i| {
+                for &mask in &clique_masks {
+                    if (i & mask) == mask {
+                        return true;
+                    }
+                }
+                false
+            })
+            .collect();
         FValue::new(repr)
     }
 }

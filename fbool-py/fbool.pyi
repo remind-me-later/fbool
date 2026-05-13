@@ -237,7 +237,6 @@ class FBool:
                 The information value for the specified set of variables.
         """
         ...
-
     def table(self, vars: list[int]) -> npt.NDArray[np.bool_]:
         """
         Generate the truth table for a specific set of variables in the FBool object.
@@ -394,6 +393,60 @@ class FBool:
         Returns:
             (int):
                 The certificate complexity of the FBool object.
+        """
+        ...
+
+    def log_rank(self) -> float:
+        """
+        Calculate the log-rank of the FBool object.
+        """
+        ...
+
+    def binary_rank(self) -> int:
+        """
+        Calculate the binary-rank of the FBool object.
+        """
+        ...
+
+    def lempel_ziv_complexity(self) -> int:
+        """
+        Calculate the Lempel-Ziv complexity of the FBool object.
+        """
+        ...
+
+    def decision_tree_complexity(self) -> int:
+        """
+        Calculate the decision tree complexity of the FBool object.
+        """
+        ...
+
+    def impartiality(self) -> float:
+        """
+        Calculate the impartiality of the FBool object.
+        """
+        ...
+
+    def counting(self) -> int:
+        """
+        Calculate the counting structural metric.
+        """
+        ...
+
+    def repetitiveness(self) -> int:
+        """
+        Calculate the repetitiveness structural metric.
+        """
+        ...
+
+    def permutations_metric(self) -> int:
+        """
+        Calculate the permutations metric of the FBool object.
+        """
+        ...
+
+    def hee(self) -> float:
+        """
+        Calculate the HEE of the FBool object.
         """
         ...
 

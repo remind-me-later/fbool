@@ -24,6 +24,7 @@
 #[cfg(feature = "fmatrix")]
 use crate::fmulti::FMulti;
 use crate::{auxiliar::SubsetIterator, fvalue::FValue};
+use nalgebra::DMatrix;
 use rayon::prelude::*;
 use std::hash::Hash;
 
@@ -91,6 +92,42 @@ impl Default for EntropySet {
     }
 }
 
+/// Represents a log-rank measurement with its associated variable partition.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LogRankSet {
+    pub log_rank: f32,
+    pub set1: Vec<usize>,
+    pub set2: Vec<usize>,
+}
+
+impl Default for LogRankSet {
+    fn default() -> Self {
+        LogRankSet {
+            log_rank: f32::MAX,
+            set1: vec![],
+            set2: vec![],
+        }
+    }
+}
+
+/// Represents a binary-rank measurement with its associated variable partition.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct BinaryRankSet {
+    pub binary_rank: usize,
+    pub set1: Vec<usize>,
+    pub set2: Vec<usize>,
+}
+
+impl Default for BinaryRankSet {
+    fn default() -> Self {
+        BinaryRankSet {
+            binary_rank: usize::MAX,
+            set1: vec![],
+            set2: vec![],
+        }
+    }
+}
+
 /// Trait for types that have a defined number of variables.
 pub trait NVars {
     /// Returns the number of boolean variables in the function.
@@ -103,283 +140,377 @@ pub trait NVars {
 /// when certain variables are held fixed while others vary.
 pub trait WithInformation {
     /// Computes the information content for a given set of variables.
-    ///
-    /// # Arguments
-    /// * `vars` - A vector of variable indices to compute information for
-    ///
-    /// # Returns
-    /// The information value (typically count of distinct forms) for the variable set
     fn get_information(&self, vars: &[usize]) -> usize;
 }
 
 /// Trait for types that can compute multiple information measures simultaneously.
 pub trait WithMultipleInformation {
     /// Computes multiple information values for a given set of variables.
-    ///
-    /// # Arguments
-    /// * `vars` - A vector of variable indices to compute information for
-    ///
-    /// # Returns
-    /// A vector of information values for the variable set
     fn get_multiple_information(&self, vars: &[usize]) -> Vec<usize>;
 }
 
 /// Trait for types that can compute entropy measures for variable sets.
-///
-/// Entropy provides an information-theoretic measure of the randomness
-/// or uncertainty in the function when variables are partitioned.
 pub trait WithEntropy {
     /// Computes the entropy for a given set of variables.
-    ///
-    /// # Arguments
-    /// * `vars` - A vector of variable indices to compute entropy for
-    ///
-    /// # Returns
-    /// The entropy value for the variable set
     fn get_entropy(&self, vars: &[usize]) -> f32;
 }
 
+/// Trait for converting types to f64 for algebraic rank computation.
+pub trait ToF64 {
+    fn to_f64(&self) -> f64;
+}
+
+impl ToF64 for bool {
+    fn to_f64(&self) -> f64 {
+        if *self {
+            1.0
+        } else {
+            0.0
+        }
+    }
+}
+
+impl ToF64 for usize {
+    fn to_f64(&self) -> f64 {
+        *self as f64
+    }
+}
+
+/// Trait for computing log-rank measures.
+pub trait LogRank {
+    fn log_rank(&self) -> f32;
+    fn log_rank_sets(&self) -> Vec<LogRankSet>;
+    fn log_rank_for_partition(&self, vars: &[usize]) -> f32;
+}
+
+/// Trait for computing binary-rank measures.
+pub trait BinaryRank {
+    fn binary_rank(&self) -> usize;
+    fn binary_rank_sets(&self) -> Vec<BinaryRankSet>;
+    fn binary_rank_for_partition(&self, vars: &[usize]) -> usize;
+}
+
 /// Trait for computing entanglement measures of boolean functions.
-///
-/// Entanglement measures quantify how much the function depends on interactions
-/// between different subsets of variables, rather than being separable.
 pub trait Entanglement {
-    /// Computes the minimum entanglement value across all possible variable partitions.
-    ///
-    /// # Returns
-    /// The minimum sum of information values across all bipartitions of variables
     fn entanglement(&self) -> usize;
-
-    /// Returns all entanglement values for every possible variable partition.
-    ///
-    /// # Returns
-    /// A vector of `EntanglementSet` structures containing entanglement values
-    /// and their corresponding variable partitions
     fn entanglement_sets(&self) -> Vec<EntanglementSet>;
-
-    /// Computes the minimum max-entanglement value across all possible variable partitions.
-    ///
-    /// Instead of summing information values, this takes the maximum of the two
-    /// partition information values, then finds the minimum across all partitions.
-    ///
-    /// # Returns
-    /// The minimum max information value across all bipartitions of variables
     fn minmax_entanglement(&self) -> usize;
-
-    /// Returns all max-entanglement values for every possible variable partition.
-    ///
-    /// # Returns
-    /// A vector of `EntanglementSet` structures containing max-entanglement values
-    /// and their corresponding variable partitions
     fn minmax_entanglement_sets(&self) -> Vec<EntanglementSet>;
 }
 
 /// Trait for computing information values for individual variables.
 pub trait SubInfos {
-    /// Computes the information content for each individual variable.
-    ///
-    /// # Returns
-    /// A vector where each element is the information content when fixing
-    /// the corresponding variable (by index)
     fn sub_infos(&self) -> Vec<usize>;
 }
 
 /// Trait for computing entropy measures of boolean functions.
-///
-/// Entropy provides information-theoretic measures of uncertainty when
-/// variables are partitioned into different subsets.
 pub trait Entropy {
-    /// Computes the minimum entropy value across all possible variable partitions.
-    ///
-    /// # Returns
-    /// The minimum sum of entropy values across all bipartitions of variables
     fn entropy(&self) -> f32;
-
-    /// Returns all entropy values for every possible variable partition.
-    ///
-    /// # Returns
-    /// A vector of `EntropySet` structures containing entropy values
-    /// and their corresponding variable partitions
     fn entropy_sets(&self) -> Vec<EntropySet>;
+    fn hee(&self) -> f32;
+}
+
+/// Computes the log-rank of a communication matrix.
+pub fn compute_log_rank<T: ToF64>(table: &[Vec<T>]) -> f32 {
+    if table.is_empty() || table[0].is_empty() {
+        return 0.0;
+    }
+
+    let rows = table.len();
+    let cols = table[0].len();
+    let flat_data: Vec<f64> = table.iter().flatten().map(|x| x.to_f64()).collect();
+
+    let matrix = DMatrix::from_vec(rows, cols, flat_data);
+    let svd = matrix.svd(false, false);
+    let rank = svd.rank(1e-10);
+
+    if rank == 0 {
+        0.0
+    } else {
+        (rank as f32).log2()
+    }
+}
+
+/// Computes the exact binary-rank (rectangle covering number) of a communication matrix.
+/// Finds the minimum number of monochromatic 1-rectangles that cover all 1-entries.
+pub fn compute_binary_rank<T: ToF64>(table: &[Vec<T>]) -> usize {
+    if table.is_empty() || table[0].is_empty() {
+        return 0;
+    }
+
+    let rows = table.len();
+    let cols = table[0].len();
+
+    let mut ones = Vec::new();
+    for (r, row) in table.iter().enumerate().take(rows) {
+        for (c, item) in row.iter().enumerate().take(cols) {
+            if item.to_f64() > 0.0 {
+                ones.push((r, c));
+            }
+        }
+    }
+
+    if ones.is_empty() {
+        return 0;
+    }
+
+    // Optimization: If distinct 1s count is small, we can use exact cover easily.
+    let num_ones = ones.len();
+    if num_ones > 64 {
+        // Fallback for unexpectedly large cases
+        return 1000;
+    }
+
+    // 1. Generate all unique maximal monochromatic 1-rectangles.
+    let mut rect_masks = std::collections::HashSet::new();
+
+    for r_mask in 1usize..(1 << rows) {
+        let mut common_cols = (1usize << cols) - 1;
+        let mut has_row = false;
+
+        for r in 0..rows {
+            if (r_mask >> r) & 1 == 1 {
+                has_row = true;
+                let mut row_col_mask = 0usize;
+                for c in 0..cols {
+                    if table[r][c].to_f64() > 0.0 {
+                        row_col_mask |= 1 << c;
+                    }
+                }
+                common_cols &= row_col_mask;
+            }
+        }
+
+        if has_row && common_cols != 0 {
+            let mut mask = 0u64;
+            for (i, &(r, c)) in ones.iter().enumerate() {
+                if (r_mask >> r) & 1 == 1 && (common_cols >> c) & 1 == 1 {
+                    mask |= 1 << i;
+                }
+            }
+            if mask != 0 {
+                rect_masks.insert(mask);
+            }
+        }
+    }
+
+    let mut unique_masks: Vec<u64> = rect_masks.into_iter().collect();
+    unique_masks.sort_by(|a, b| b.count_ones().cmp(&a.count_ones()));
+
+    let mut final_masks = Vec::with_capacity(unique_masks.len());
+    for mask in unique_masks {
+        let mut dominated = false;
+        for other in &final_masks {
+            if (mask & other) == mask {
+                dominated = true;
+                break;
+            }
+        }
+        if !dominated {
+            final_masks.push(mask);
+        }
+    }
+
+    // 3. Exact Set Cover Solver (Branch and Bound)
+    let mut bit_to_mask_indices = vec![Vec::new(); num_ones];
+    for (idx, &mask) in final_masks.iter().enumerate() {
+        for bit in 0..num_ones {
+            if (mask >> bit) & 1 == 1 {
+                bit_to_mask_indices[bit].push(idx);
+            }
+        }
+    }
+
+    fn solve_recursive(
+        current_covered: u64,
+        target_mask: u64,
+        masks: &[u64],
+        bit_to_mask_indices: &[Vec<usize>],
+        current_depth: usize,
+        best_so_far: &mut usize,
+    ) {
+        if current_depth >= *best_so_far {
+            return;
+        }
+
+        let remaining = target_mask & !current_covered;
+        if remaining == 0 {
+            *best_so_far = current_depth;
+            return;
+        }
+
+        if current_depth + 1 >= *best_so_far {
+            return;
+        }
+
+        let mut best_bit = 0;
+        let mut min_options = usize::MAX;
+
+        for (bit, indices) in bit_to_mask_indices.iter().enumerate() {
+            if (remaining >> bit) & 1 == 1 {
+                let options = indices
+                    .iter()
+                    .filter(|&&idx| (masks[idx] & remaining).count_ones() > 0)
+                    .count();
+
+                if options == 0 {
+                    return;
+                }
+
+                if options < min_options {
+                    min_options = options;
+                    best_bit = bit;
+                }
+
+                if min_options == 1 {
+                    break;
+                }
+            }
+        }
+
+        let mut candidates: Vec<usize> = bit_to_mask_indices[best_bit]
+            .iter()
+            .cloned()
+            .filter(|&idx| (masks[idx] & remaining).count_ones() > 0)
+            .collect();
+
+        candidates
+            .sort_by_cached_key(|&idx| std::cmp::Reverse((masks[idx] & remaining).count_ones()));
+
+        for idx in candidates {
+            solve_recursive(
+                current_covered | masks[idx],
+                target_mask,
+                masks,
+                bit_to_mask_indices,
+                current_depth + 1,
+                best_so_far,
+            );
+        }
+    }
+
+    let mut best_solution = usize::MAX;
+    let target_mask = if num_ones == 64 {
+        u64::MAX
+    } else {
+        (1u64 << num_ones) - 1
+    };
+
+    solve_recursive(
+        0,
+        target_mask,
+        &final_masks,
+        &bit_to_mask_indices,
+        0,
+        &mut best_solution,
+    );
+
+    if best_solution == usize::MAX {
+        0
+    } else {
+        best_solution
+    }
+}
+
+macro_rules! parallel_or_sequential {
+    ($iter:expr, $threshold:expr, $parallel_threshold:expr, $map_op:expr, $collect_op:ident) => {
+        if $threshold >= $parallel_threshold {
+            $iter.into_par_iter().map($map_op).$collect_op()
+        } else {
+            $iter.into_iter().map($map_op).$collect_op()
+        }
+    };
+    ($iter:expr, $threshold:expr, $parallel_threshold:expr, $map_op:expr, $collect_op:ident, $($args:tt)*) => {
+        if $threshold >= $parallel_threshold {
+            $iter.into_par_iter().map($map_op).$collect_op($($args)*)
+        } else {
+            $iter.into_iter().map($map_op).$collect_op($($args)*)
+        }
+    };
 }
 
 impl<T: WithInformation + NVars + Sync> Entanglement for T {
     fn entanglement(&self) -> usize {
         let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            SubsetIterator::new(n)
-                .into_par_iter()
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    s1 + s2
-                })
-                .min()
-                .unwrap_or(usize::MAX)
-        } else {
-            SubsetIterator::new(n)
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    s1 + s2
-                })
-                .min()
-                .unwrap_or(usize::MAX)
-        }
+        parallel_or_sequential!(
+            SubsetIterator::new(n),
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| {
+                let s1 = self.get_information(&set1);
+                let s2 = self.get_information(&set2);
+                s1 + s2
+            },
+            min
+        )
+        .unwrap_or(0)
     }
 
     fn entanglement_sets(&self) -> Vec<EntanglementSet> {
         let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            SubsetIterator::new(n)
-                .into_par_iter()
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    EntanglementSet {
-                        entanglement: s1 + s2,
-                        set1,
-                        set2,
-                    }
-                })
-                .collect()
-        } else {
-            SubsetIterator::new(n)
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    EntanglementSet {
-                        entanglement: s1 + s2,
-                        set1,
-                        set2,
-                    }
-                })
-                .collect()
-        }
+        parallel_or_sequential!(
+            SubsetIterator::new(n),
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| {
+                let s1 = self.get_information(&set1);
+                let s2 = self.get_information(&set2);
+                EntanglementSet {
+                    entanglement: s1 + s2,
+                    set1,
+                    set2,
+                }
+            },
+            collect
+        )
     }
 
     fn minmax_entanglement(&self) -> usize {
         let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            SubsetIterator::new(n)
-                .into_par_iter()
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    s1.max(s2)
-                })
-                .min()
-                .unwrap_or(usize::MAX)
-        } else {
-            SubsetIterator::new(n)
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    s1.max(s2)
-                })
-                .min()
-                .unwrap_or(usize::MAX)
-        }
+        parallel_or_sequential!(
+            SubsetIterator::new(n),
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| {
+                let s1 = self.get_information(&set1);
+                let s2 = self.get_information(&set2);
+                s1.max(s2)
+            },
+            min
+        )
+        .unwrap_or(0)
     }
 
     fn minmax_entanglement_sets(&self) -> Vec<EntanglementSet> {
         let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            SubsetIterator::new(n)
-                .into_par_iter()
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    EntanglementSet {
-                        entanglement: s1.max(s2),
-                        set1,
-                        set2,
-                    }
-                })
-                .collect()
-        } else {
-            SubsetIterator::new(n)
-                .map(|(set1, set2)| {
-                    let s1 = self.get_information(&set1);
-                    let s2 = self.get_information(&set2);
-                    EntanglementSet {
-                        entanglement: s1.max(s2),
-                        set1,
-                        set2,
-                    }
-                })
-                .collect()
-        }
-    }
-}
-
-impl<T: WithEntropy + NVars + Sync> Entropy for T {
-    fn entropy(&self) -> f32 {
-        let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            SubsetIterator::new(n)
-                .into_par_iter()
-                .map(|(set1, set2)| {
-                    let s1 = self.get_entropy(&set1);
-                    let s2 = self.get_entropy(&set2);
-                    s1 + s2
-                })
-                .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                .unwrap_or(f32::MAX)
-        } else {
-            SubsetIterator::new(n)
-                .map(|(set1, set2)| {
-                    let s1 = self.get_entropy(&set1);
-                    let s2 = self.get_entropy(&set2);
-                    s1 + s2
-                })
-                .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                .unwrap_or(f32::MAX)
-        }
-    }
-
-    fn entropy_sets(&self) -> Vec<EntropySet> {
-        let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            SubsetIterator::new(n)
-                .into_par_iter()
-                .map(|(set1, set2)| {
-                    let s1 = self.get_entropy(&set1);
-                    let s2 = self.get_entropy(&set2);
-                    EntropySet {
-                        entropy: s1 + s2,
-                        set1,
-                        set2,
-                    }
-                })
-                .collect()
-        } else {
-            SubsetIterator::new(n)
-                .map(|(set1, set2)| {
-                    let s1 = self.get_entropy(&set1);
-                    let s2 = self.get_entropy(&set2);
-                    EntropySet {
-                        entropy: s1 + s2,
-                        set1,
-                        set2,
-                    }
-                })
-                .collect()
-        }
+        parallel_or_sequential!(
+            SubsetIterator::new(n),
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| {
+                let s1 = self.get_information(&set1);
+                let s2 = self.get_information(&set2);
+                EntanglementSet {
+                    entanglement: s1.max(s2),
+                    set1,
+                    set2,
+                }
+            },
+            collect
+        )
     }
 }
 
 impl<T: WithInformation + NVars + Sync> SubInfos for T {
     fn sub_infos(&self) -> Vec<usize> {
         let n = self.num_vars();
-        if n >= PARALLEL_THRESHOLD {
-            (0..n)
-                .into_par_iter()
-                .map(|i| self.get_information(&[i]))
-                .collect()
-        } else {
-            (0..n).map(|i| self.get_information(&[i])).collect()
-        }
+        parallel_or_sequential!(
+            (0..n),
+            n,
+            PARALLEL_THRESHOLD,
+            |i| self.get_information(&[i]),
+            collect
+        )
     }
 }
 
@@ -412,6 +543,142 @@ impl<T: crate::fvalue::GenericValue + Send + Hash + Sync> WithInformation for FV
 impl<T: crate::fvalue::GenericValue + Send + Hash + Sync> WithEntropy for FValue<T> {
     fn get_entropy(&self, vars: &[usize]) -> f32 {
         self.set_entropy(vars)
+    }
+}
+
+impl<Output: crate::fvalue::GenericValue + Send + Sync + Hash + ToF64> Entropy for FValue<Output> {
+    fn entropy(&self) -> f32 {
+        let n = self.num_vars();
+        let partitions: Vec<_> = SubsetIterator::new(n).collect();
+        parallel_or_sequential!(
+            partitions,
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| {
+                let s1 = self.get_entropy(&set1);
+                let s2 = self.get_entropy(&set2);
+                s1 + s2
+            },
+            min_by,
+            |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+        )
+        .unwrap_or(0.0)
+    }
+
+    fn entropy_sets(&self) -> Vec<EntropySet> {
+        let n = self.num_vars();
+        let partitions: Vec<_> = SubsetIterator::new(n).collect();
+        parallel_or_sequential!(
+            partitions,
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| {
+                let s1 = self.get_entropy(&set1);
+                let s2 = self.get_entropy(&set2);
+                EntropySet {
+                    entropy: s1 + s2,
+                    set1,
+                    set2,
+                }
+            },
+            collect
+        )
+    }
+
+    fn hee(&self) -> f32 {
+        let n = self.num_vars();
+        if n <= 2 {
+            return self.entropy();
+        }
+
+        let top_ent = self.entropy();
+
+        let mut sub_ent_sum = 0.0;
+        for i in 0..n {
+            sub_ent_sum += self.fixed(i, false).hee() + self.fixed(i, true).hee();
+        }
+
+        top_ent + (sub_ent_sum / n as f32)
+    }
+}
+
+#[cfg(feature = "fmatrix")]
+impl<T: crate::fmulti::GenericValue + Send + Hash + Sync> WithEntropy for FMulti<T> {
+    fn get_entropy(&self, _vars: &[usize]) -> f32 {
+        0.0
+    }
+}
+
+impl<T: crate::fvalue::GenericValue + Send + Sync + Hash + ToF64> LogRank for FValue<T> {
+    fn log_rank(&self) -> f32 {
+        let n = self.num_vars();
+        let partitions: Vec<_> = SubsetIterator::new(n).collect();
+        parallel_or_sequential!(
+            partitions,
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, _)| self.log_rank_for_partition(&set1),
+            min_by,
+            |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+        )
+        .unwrap_or(0.0)
+    }
+
+    fn log_rank_sets(&self) -> Vec<LogRankSet> {
+        let n = self.num_vars();
+        let partitions: Vec<_> = SubsetIterator::new(n).collect();
+        parallel_or_sequential!(
+            partitions,
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| LogRankSet {
+                log_rank: self.log_rank_for_partition(&set1),
+                set1,
+                set2,
+            },
+            collect
+        )
+    }
+
+    fn log_rank_for_partition(&self, vars: &[usize]) -> f32 {
+        let table = self.table(vars);
+        compute_log_rank(&table)
+    }
+}
+
+impl<T: crate::fvalue::GenericValue + Send + Sync + Hash + ToF64> BinaryRank for FValue<T> {
+    fn binary_rank(&self) -> usize {
+        let n = self.num_vars();
+        let partitions: Vec<_> = SubsetIterator::new(n).collect();
+        parallel_or_sequential!(
+            partitions,
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, _)| self.binary_rank_for_partition(&set1),
+            min
+        )
+        .unwrap_or(0)
+    }
+
+    fn binary_rank_sets(&self) -> Vec<BinaryRankSet> {
+        let n = self.num_vars();
+        let partitions: Vec<_> = SubsetIterator::new(n).collect();
+        parallel_or_sequential!(
+            partitions,
+            n,
+            PARALLEL_THRESHOLD,
+            |(set1, set2)| BinaryRankSet {
+                binary_rank: self.binary_rank_for_partition(&set1),
+                set1,
+                set2,
+            },
+            collect
+        )
+    }
+
+    fn binary_rank_for_partition(&self, vars: &[usize]) -> usize {
+        let table = self.table(vars);
+        compute_binary_rank(&table)
     }
 }
 

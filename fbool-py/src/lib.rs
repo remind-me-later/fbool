@@ -1,10 +1,11 @@
 use fbool::certificate::CertificateComplexity;
-use fbool::entanglement::{Entanglement, Entropy, EquanimityImportance};
+use fbool::entanglement::{BinaryRank, Entanglement, Entropy, EquanimityImportance, LogRank};
 use fbool::frontier::Frontier;
 use fbool::fvalue::FValue;
 use fbool::optimal5::WithMinimalGates;
 use fbool::sensitivity::Sensitivity;
 use fbool::Fragmentation;
+use fbool::{DecisionTree, Impartiality, LempelZiv, Permutations};
 use numpy::ndarray::{Array, Dim};
 use numpy::{PyArray, ToPyArray};
 use petgraph::graph::UnGraph;
@@ -77,6 +78,27 @@ impl FBool {
             buffered_frontier: None,
         }
     }
+
+    #[staticmethod]
+    fn from_number_hex(number_hex: &str, num_vars: usize) -> PyResult<Self> {
+        let number = usize::from_str_radix(number_hex.trim_start_matches("0x"), 16)
+            .map_err(|e| PyValueError::new_err(format!("Invalid hex number: {e}")))?;
+        let mut repr = Vec::with_capacity(1 << num_vars);
+        for i in 0..(1 << num_vars) {
+            repr.push((number >> i) & 1 == 1);
+        }
+        Ok(FBool {
+            repr: FValue::new(repr),
+            buffered_frontier: None,
+        })
+    }
+
+    #[classmethod]
+    fn random(_: &Bound<'_, PyType>, n_vars: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::random(n_vars);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
     fn eval(&self, i: usize) -> PyResult<bool> {
         self.repr.get(i).copied().ok_or_else(|| {
             PyErr::new::<pyo3::exceptions::PyIndexError, _>(format!("Index out of range: {i}"))
@@ -123,8 +145,62 @@ impl FBool {
     }
 
     #[classmethod]
-    fn clique(_: &Bound<'_, PyType>, n: usize) -> PyResult<Self> {
-        let repr = FValue::<bool>::clique(n);
+    fn bent(_: &Bound<'_, PyType>, n: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::bent(n);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn sat3(_: &Bound<'_, PyType>, n: usize, m: usize, seed: u64) -> PyResult<Self> {
+        let repr = FValue::<bool>::sat3(n, m, seed);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn subset_sum(_: &Bound<'_, PyType>, n: usize, seed: u64) -> PyResult<Self> {
+        let repr = FValue::<bool>::subset_sum(n, seed);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn indep_set_c10(_: &Bound<'_, PyType>, k: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::indep_set_c10(k);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn clique_nodes(_: &Bound<'_, PyType>, n_nodes: usize, k: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::clique_nodes(n_nodes, k);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn equality(_: &Bound<'_, PyType>, n: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::equality(n);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn hwb(_: &Bound<'_, PyType>, n: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::hwb(n);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn threshold(_: &Bound<'_, PyType>, n: usize, k: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::threshold(n, k);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn mod_k(_: &Bound<'_, PyType>, n: usize, k: usize, r: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::mod_k(n, k, r);
+        Ok(FBool::new_from_fbool(repr))
+    }
+
+    #[classmethod]
+    fn mux(_: &Bound<'_, PyType>, n: usize) -> PyResult<Self> {
+        let repr = FValue::<bool>::mux(n);
         Ok(FBool::new_from_fbool(repr))
     }
 
@@ -142,6 +218,7 @@ impl FBool {
         let ent = self.repr.entropy();
         Ok(ent)
     }
+
     fn fragmentation_coefficient(&self, vars: Vec<usize>) -> PyResult<f32> {
         Ok(self.repr.fragmentation_coefficient(&vars))
     }
@@ -299,6 +376,44 @@ impl FBool {
 
     fn certificate_complexity(&self) -> PyResult<u32> {
         Ok(self.repr.certificate_complexity())
+    }
+
+    fn log_rank(&self) -> PyResult<f32> {
+        Ok(self.repr.log_rank())
+    }
+
+    fn binary_rank(&self) -> PyResult<usize> {
+        Ok(self.repr.binary_rank())
+    }
+
+    fn lempel_ziv_complexity(&self) -> PyResult<usize> {
+        Ok(self.repr.lempel_ziv_complexity())
+    }
+
+    fn decision_tree_complexity(&self) -> PyResult<usize> {
+        Ok(self.repr.min_robdd_size())
+    }
+
+    fn impartiality(&self) -> PyResult<f32> {
+        Ok(self.repr.impartiality())
+    }
+
+    fn counting(&self) -> PyResult<u32> {
+        use fbool::StructuralMetrics;
+        Ok(self.repr.counting())
+    }
+
+    fn repetitiveness(&self) -> PyResult<u32> {
+        use fbool::StructuralMetrics;
+        Ok(self.repr.repetitiveness())
+    }
+
+    fn permutations_metric(&self) -> PyResult<usize> {
+        Ok(self.repr.permutations_metric())
+    }
+
+    fn hee(&self) -> PyResult<f32> {
+        Ok(self.repr.hee())
     }
 }
 

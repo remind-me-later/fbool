@@ -64,7 +64,10 @@ fn apply_metric(
         .map(move |opt_v| {
             // <--- 'move' captura los clones de arriba
             let res = match opt_v {
-                Some(v) => metric_for_thread.compute(v),
+                Some(v) => {
+                    let f = fbool::fvalue::FValue::<bool>::from_usize(v as usize, 5);
+                    metric_for_thread.compute(&f)
+                }
                 None => (0..names.len()).map(|_| AnyValue::Null).collect(),
             };
             pb_for_thread.inc(1);

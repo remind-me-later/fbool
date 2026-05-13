@@ -2,7 +2,12 @@
 
 use clap::ValueEnum;
 use fbool::certificate::CertificateComplexity;
+use fbool::entanglement::{BinaryRank, LogRank};
 use fbool::fvalue::FValue;
+use fbool::metrics::decision_tree::DecisionTree;
+use fbool::metrics::impartiality::Impartiality;
+use fbool::metrics::lempel_ziv::LempelZiv;
+use fbool::metrics::permutations::Permutations;
 use fbool::optimal5::WithMinimalGates;
 use fbool::sensitivity::Sensitivity;
 use fbool::{Entanglement, Entropy, Fragmentation, StructuralMetrics};
@@ -13,7 +18,7 @@ pub trait Metric: Sync + Send {
 
     fn column_types(&self) -> Vec<DataType>;
 
-    fn compute(&self, npn: u32) -> Vec<AnyValue<'static>>;
+    fn compute(&self, f: &FValue<bool>) -> Vec<AnyValue<'static>>;
 }
 
 macro_rules! define_metrics {
@@ -66,8 +71,7 @@ macro_rules! define_metrics {
                     vec![$($dtype),+]
                 }
 
-                fn compute(&self, npn: u32) -> Vec<AnyValue<'static>> {
-                    let $f = FValue::<bool>::from_usize(npn as usize, 5);
+                fn compute(&self, $f: &FValue<bool>) -> Vec<AnyValue<'static>> {
                     $body
                 }
             }
@@ -187,5 +191,46 @@ define_metrics!(
             ]
         }
     },
-
+    LogRank => {
+        struct: LogRankMetric,
+        columns: ["log_rank"],
+        types: [DataType::Float32],
+        compute: |f| vec![AnyValue::Float32(f.log_rank())]
+    },
+    BinaryRank => {
+        struct: BinaryRankMetric,
+        columns: ["binary_rank"],
+        types: [DataType::UInt32],
+        compute: |f| vec![AnyValue::UInt32(f.binary_rank() as u32)]
+    },
+    LempelZiv => {
+        struct: LempelZivMetric,
+        columns: ["lempel_ziv"],
+        types: [DataType::UInt32],
+        compute: |f| vec![AnyValue::UInt32(f.lempel_ziv_complexity() as u32)]
+    },
+    DecisionTree => {
+        struct: DecisionTreeMetric,
+        columns: ["decision_tree"],
+        types: [DataType::UInt32],
+        compute: |f| vec![AnyValue::UInt32(f.min_robdd_size() as u32)]
+    },
+    Impartiality => {
+        struct: ImpartialityMetric,
+        columns: ["impartiality"],
+        types: [DataType::Float32],
+        compute: |f| vec![AnyValue::Float32(f.impartiality())]
+    },
+    Permutations => {
+        struct: PermutationsMetric,
+        columns: ["permutations"],
+        types: [DataType::UInt32],
+        compute: |f| vec![AnyValue::UInt32(f.permutations_metric() as u32)]
+    },
+    HEE => {
+        struct: HEEMetric,
+        columns: ["hee"],
+        types: [DataType::Float32],
+        compute: |f| vec![AnyValue::Float32(f.hee())]
+    },
 );

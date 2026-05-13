@@ -19,20 +19,32 @@ pub mod metrics;
 
 // Re-export metric modules at the top level for backward compatibility.
 pub use metrics::certificate;
+pub use metrics::decision_tree;
 #[cfg(feature = "entanglement")]
 pub use metrics::entanglement;
 #[cfg(feature = "entanglement")]
 pub use metrics::fragmentation;
 #[cfg(feature = "frontier")]
 pub use metrics::frontier;
+pub use metrics::impartiality;
 pub use metrics::influence;
+pub use metrics::lempel_ziv;
+pub use metrics::permutations;
 pub use metrics::sensitivity;
 pub use metrics::spectral;
 pub use metrics::structure;
 
-// Re-export entanglement items at the top level for convenience.
+// Re-export items at the top level for convenience.
+pub use metrics::decision_tree::DecisionTree;
 #[cfg(feature = "entanglement")]
-pub use metrics::entanglement::*;
+pub use metrics::entanglement::{
+    BinaryRank, BinaryRankSet, Entanglement, EntanglementSet, Entropy, EntropySet,
+    EquanimityImportance, LogRank, LogRankSet, NVars, SubInfos, ToF64, WithEntropy,
+    WithInformation,
+};
 #[cfg(feature = "entanglement")]
 pub use metrics::fragmentation::*;
+pub use metrics::impartiality::Impartiality;
+pub use metrics::lempel_ziv::LempelZiv;
+pub use metrics::permutations::Permutations;
 pub use metrics::structure::*;

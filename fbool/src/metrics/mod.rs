@@ -1,11 +1,15 @@
 pub mod certificate;
+pub mod decision_tree;
 #[cfg(feature = "entanglement")]
 pub mod entanglement;
 #[cfg(feature = "entanglement")]
 pub mod fragmentation;
 #[cfg(feature = "frontier")]
 pub mod frontier;
+pub mod impartiality;
 pub mod influence;
+pub mod lempel_ziv;
+pub mod permutations;
 pub mod sensitivity;
 pub mod spectral;
 pub mod structure;
